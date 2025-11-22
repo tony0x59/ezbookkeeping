@@ -338,35 +338,66 @@ export const useTransactionsStore = defineStore('transactions', () => {
     }
 
     function appendTagsToTransactions(transactionIds: string[], tagIds: string[]): void {
-        if (!tagIds || !tagIds.length) {
+        if (!transactionIds || !transactionIds.length || !tagIds || !tagIds.length) {
             return;
         }
 
-        for (const transactionId of transactionIds) {
-            const transaction = findTransactionInListById(transactionId);
+        const transactionIdMap = splitItemsToMap(transactionIds.join(','), ',');
+        const updatedTagIds = tagIds.slice();
 
-            if (!transaction) {
-                continue;
-            }
+        for (const transactionMonthList of transactions.value) {
+            for (let i = 0; i < transactionMonthList.items.length; i++) {
+                const transaction = transactionMonthList.items[i];
 
-            const tagSet: Record<string, boolean> = {};
-
-            for (const existingTagId of transaction.tagIds) {
-                tagSet[existingTagId] = true;
-            }
-
-            let changed = false;
-
-            for (const tagId of tagIds) {
-                if (!tagSet[tagId]) {
-                    transaction.tagIds.push(tagId);
-                    tagSet[tagId] = true;
-                    changed = true;
+                if (!transaction || !transactionIdMap[transaction.id]) {
+                    continue;
                 }
-            }
 
-            if (changed) {
-                transaction.tagIds = transaction.tagIds.slice();
+                const tagSet: Record<string, boolean> = {};
+
+                for (const existingTagId of transaction.tagIds) {
+                    tagSet[existingTagId] = true;
+                }
+
+                let changed = false;
+
+                for (const tagId of updatedTagIds) {
+                    if (!tagSet[tagId]) {
+                        tagSet[tagId] = true;
+                        changed = true;
+                    }
+                }
+
+                if (!changed) {
+                    continue;
+                }
+
+                const currentUtcOffset = getTimezoneOffsetMinutes(settingsStore.appSettings.timeZone);
+                const newTransaction = Transaction.of({
+                    id: transaction.id,
+                    timeSequenceId: transaction.timeSequenceId,
+                    type: transaction.type,
+                    categoryId: transaction.categoryId,
+                    category: transaction.category,
+                    time: transaction.time,
+                    utcOffset: transaction.utcOffset,
+                    sourceAccountId: transaction.sourceAccountId,
+                    sourceAccount: transaction.sourceAccount,
+                    destinationAccountId: transaction.destinationAccountId,
+                    destinationAccount: transaction.destinationAccount,
+                    sourceAmount: transaction.sourceAmount,
+                    destinationAmount: transaction.destinationAmount,
+                    hideAmount: transaction.hideAmount,
+                    tagIds: Object.keys(tagSet),
+                    tags: transaction.tags,
+                    pictures: transaction.pictures,
+                    comment: transaction.comment,
+                    geoLocation: transaction.geoLocation,
+                    editable: transaction.editable
+                });
+
+                fillTransactionObject(newTransaction, currentUtcOffset);
+                transactionMonthList.items.splice(i, 1, newTransaction);
             }
         }
     }
