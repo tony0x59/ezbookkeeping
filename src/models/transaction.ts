@@ -497,6 +497,25 @@ export interface TransactionDeleteRequest {
     readonly id: string;
 }
 
+export interface TransactionDeleteBatchRequest {
+    readonly ids: string[];
+}
+
+export interface TransactionTagAddBatchRequest {
+    readonly ids: string[];
+    readonly tagIds: string[];
+}
+
+export interface TransactionBatchOperationFailedItem {
+    readonly id: string;
+    readonly error: string;
+}
+
+export interface TransactionBatchOperationResponse {
+    readonly successIds: string[];
+    readonly failed?: TransactionBatchOperationFailedItem[];
+}
+
 export interface TransactionImportRequest {
     readonly transactions: TransactionCreateRequest[];
     readonly clientSessionId: string;

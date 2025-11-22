@@ -130,6 +130,13 @@
                                                               @keyup.enter="changeKeywordFilter(searchKeyword)"
                                                 />
                                             </div>
+                                            <v-btn density="compact" color="default" variant="text"
+                                                   class="ms-2 text-no-wrap"
+                                                   :disabled="loading || !transactions || !transactions.length || transactions.length < 1"
+                                                   @click="toggleBulkMode">
+                                                <v-icon :icon="isBulkMode ? mdiClose : mdiCheckboxMultipleOutline" size="18" class="me-1" />
+                                                <span>{{ isBulkMode ? tt('Exit Bulk Mode') : tt('Bulk Edit') }}</span>
+                                            </v-btn>
                                         </div>
                                     </template>
 
@@ -172,6 +179,39 @@
                                         </div>
                                     </v-card-text>
 
+                                    <v-card-text class="pt-0" v-if="isBulkMode">
+                                        <v-alert type="info" variant="tonal" class="bulk-mode-toolbar">
+                                            <div class="d-flex align-center flex-wrap w-100">
+                                                <div class="d-flex align-center flex-wrap">
+                                                    <span class="text-body-2 me-4">
+                                                        {{ tt('format.misc.bulkSelectedCount', { count: localizedSelectedCount }) }}
+                                                    </span>
+                                                    <v-btn size="small" variant="text" color="default"
+                                                           :disabled="!hasSelection || bulkActionLoading"
+                                                           @click="clearBulkSelection">
+                                                        {{ tt('Clear Selection') }}
+                                                    </v-btn>
+                                                </div>
+                                                <v-spacer />
+                                                <div class="d-flex align-center flex-wrap bulk-action-buttons">
+                                                    <v-btn class="me-2" size="small" color="primary" variant="flat"
+                                                           :disabled="!hasSelection || bulkActionLoading"
+                                                           :loading="bulkActionLoading && pendingBulkAction === 'tags'"
+                                                           @click="openBulkTagDialog">
+                                                        <v-icon :icon="mdiPound" size="16" class="me-1" />
+                                                        <span>{{ tt('Bulk Add Tags') }}</span>
+                                                    </v-btn>
+                                                    <v-btn size="small" color="error" variant="flat"
+                                                           :disabled="!hasSelection || bulkActionLoading"
+                                                           :loading="bulkActionLoading && pendingBulkAction === 'delete'"
+                                                           @click="confirmBulkDelete">
+                                                        {{ tt('Bulk Delete') }}
+                                                    </v-btn>
+                                                </div>
+                                            </div>
+                                        </v-alert>
+                                    </v-card-text>
+
                                     <v-card-text class="transaction-calendar-container pt-0" v-if="pageType === TransactionListPageType.Calendar.type">
                                         <transaction-calendar day-has-transaction-class="font-weight-bold"
                                                               :readonly="loading" :is-dark-mode="isDarkMode"
@@ -185,6 +225,16 @@
                                     <v-table class="transaction-table" :hover="!loading">
                                         <thead>
                                         <tr>
+                                            <th class="transaction-table-column-select text-no-wrap" v-if="isBulkMode">
+                                                <v-checkbox class="bulk-select-checkbox"
+                                                            density="compact"
+                                                            hide-details
+                                                            :model-value="isAllCurrentPageSelected"
+                                                            :indeterminate="isBulkSelectionIndeterminate"
+                                                            :disabled="loading || bulkActionLoading || !transactions || !transactions.length"
+                                                            @update:model-value="toggleSelectAllCurrentPage"
+                                                />
+                                            </th>
                                             <th class="transaction-table-column-time text-no-wrap">
                                                 <v-menu ref="timeFilterMenu" class="transaction-time-menu"
                                                         eager location="bottom" max-height="500"
@@ -516,7 +566,7 @@
 
                                         <tbody v-if="loading && (!transactions || !transactions.length || transactions.length < 1)">
                                         <tr :key="itemIdx" v-for="itemIdx in skeletonData">
-                                            <td class="px-0" :colspan="showTagInTransactionListPage ? 6 : 5">
+                                            <td class="px-0" :colspan="transactionTableColumnCount">
                                                 <v-skeleton-loader type="text" :loading="true"></v-skeleton-loader>
                                             </td>
                                         </tr>
@@ -524,7 +574,7 @@
 
                                         <tbody v-if="!loading && (!transactions || !transactions.length || transactions.length < 1)">
                                         <tr>
-                                            <td :colspan="showTagInTransactionListPage ? 6 : 5">{{ tt('No transaction data') }}</td>
+                                            <td :colspan="transactionTableColumnCount">{{ tt('No transaction data') }}</td>
                                         </tr>
                                         </tbody>
 
@@ -533,7 +583,7 @@
                                                v-for="(transaction, idx) in transactions">
                                             <tr class="transaction-list-row-date no-hover text-sm"
                                                 v-if="pageType === TransactionListPageType.List.type && (idx === 0 || (idx > 0 && (transaction.gregorianCalendarYearDashMonthDashDay !== transactions[idx - 1]!.gregorianCalendarYearDashMonthDashDay)))">
-                                                <td :colspan="showTagInTransactionListPage ? 6 : 5" class="font-weight-bold">
+                                                <td :colspan="transactionTableColumnCount" class="font-weight-bold">
                                                     <div class="d-flex align-center">
                                                         <span>{{ getDisplayLongDate(transaction) }}</span>
                                                         <v-chip class="ms-1" color="default" size="x-small"
@@ -544,7 +594,17 @@
                                                 </td>
                                             </tr>
                                             <tr class="transaction-table-row-data text-sm cursor-pointer"
-                                                @click="show(transaction)">
+                                                :class="{ 'bulk-selected-row': isBulkMode && isTransactionSelected(transaction.id) }"
+                                                @click="handleTransactionRowClick(transaction)">
+                                                <td class="transaction-table-column-select" v-if="isBulkMode">
+                                                    <v-checkbox class="bulk-select-checkbox"
+                                                                density="compact"
+                                                                hide-details
+                                                                :model-value="isTransactionSelected(transaction.id)"
+                                                                :disabled="bulkActionLoading"
+                                                                @click.stop="toggleTransactionSelection(transaction.id)"
+                                                    />
+                                                </td>
                                                 <td class="transaction-table-column-time">
                                                     <div class="d-flex flex-column">
                                                         <span>{{ getDisplayTime(transaction) }}</span>
@@ -643,6 +703,61 @@
                                        @settings:change="changeMultipleTagsFilter" />
     </v-dialog>
 
+    <v-dialog width="560" v-model="showBulkTagDialog">
+        <v-card>
+            <v-card-title class="text-h6">{{ tt('Bulk Add Tags') }}</v-card-title>
+            <v-card-text>
+                <p class="text-body-2 mb-4">
+                    {{ tt('format.misc.bulkSelectedCount', { count: localizedSelectedCount }) }}
+                </p>
+                <v-autocomplete
+                    item-title="name"
+                    item-value="id"
+                    multiple
+                    chips
+                    closable-chips
+                    auto-select-first
+                    :items="transactionTagsStore.allTransactionTags"
+                    :label="tt('Tags')"
+                    :placeholder="tt('None')"
+                    v-model="bulkTagSelection"
+                    v-model:search="bulkTagSearch"
+                    :disabled="bulkTagDialogSubmitting"
+                >
+                    <template #chip="{ props, item }">
+                        <v-chip :prepend-icon="mdiPound" :text="item.title" v-bind="props"></v-chip>
+                    </template>
+                    <template #item="{ props, item }">
+                        <v-list-item :value="item.value" v-bind="props">
+                            <template #title>
+                                <div class="d-flex align-center">
+                                    <v-icon size="20" start :icon="mdiPound"></v-icon>
+                                    <span>{{ item.title }}</span>
+                                </div>
+                            </template>
+                        </v-list-item>
+                    </template>
+                    <template #no-data>
+                        <v-list class="py-0">
+                            <v-list-item>{{ tt('No available tag') }}</v-list-item>
+                        </v-list>
+                    </template>
+                </v-autocomplete>
+            </v-card-text>
+            <v-card-actions>
+                <v-spacer></v-spacer>
+                <v-btn variant="text" color="default" @click="closeBulkTagDialog" :disabled="bulkTagDialogSubmitting">
+                    {{ tt('Cancel') }}
+                </v-btn>
+                <v-btn color="primary" variant="flat" @click="confirmBulkAddTags"
+                       :disabled="!bulkTagSelection.length || bulkTagDialogSubmitting"
+                       :loading="bulkTagDialogSubmitting">
+                    {{ tt('Confirm') }}
+                </v-btn>
+            </v-card-actions>
+        </v-card>
+    </v-dialog>
+
     <confirm-dialog ref="confirmDialog"/>
     <snack-bar ref="snackbar" />
 </template>
@@ -693,7 +808,7 @@ import { ThemeType } from '@/core/theme.ts';
 import { TransactionType, TransactionTagFilterType } from '@/core/transaction.ts';
 import { TemplateType }  from '@/core/template.ts';
 import type { TransactionCategory } from '@/models/transaction_category.ts';
-import type { Transaction } from '@/models/transaction.ts';
+import type { Transaction, TransactionBatchOperationResponse } from '@/models/transaction.ts';
 import type { TransactionTemplate } from '@/models/transaction_template.ts';
 
 import {
@@ -744,6 +859,7 @@ import {
     mdiCheckboxMultipleOutline,
     mdiMinusBoxMultipleOutline,
     mdiCloseBoxMultipleOutline,
+    mdiClose,
     mdiPound,
     mdiMagicStaff,
     mdiTextBoxOutline
@@ -891,6 +1007,15 @@ const showFilterAccountDialog = ref<boolean>(false);
 const showFilterCategoryDialog = ref<boolean>(false);
 const showFilterTagDialog = ref<boolean>(false);
 
+const isBulkMode = ref<boolean>(false);
+const selectedTransactionMap = ref<Record<string, boolean>>({});
+const bulkActionLoading = ref<boolean>(false);
+const pendingBulkAction = ref<'delete' | 'tags' | null>(null);
+const showBulkTagDialog = ref<boolean>(false);
+const bulkTagSelection = ref<string[]>([]);
+const bulkTagSearch = ref<string>('');
+const bulkTagDialogSubmitting = ref<boolean>(false);
+
 const isDarkMode = computed<boolean>(() => theme.global.name.value === ThemeType.Dark);
 const numeralSystem = computed<NumeralSystem>(() => getCurrentNumeralSystemType());
 
@@ -975,6 +1100,36 @@ const transactions = computed<Transaction[]>(() => {
         return [];
     }
 });
+
+const currentTransactionIds = computed<string[]>(() => transactions.value.map(transaction => transaction.id));
+const transactionTableColumnCount = computed<number>(() => (showTagInTransactionListPage.value ? 6 : 5) + (isBulkMode.value ? 1 : 0));
+const selectedTransactionCount = computed<number>(() => {
+    let count = 0;
+
+    for (const key of keys(selectedTransactionMap.value)) {
+        if (selectedTransactionMap.value[key]) {
+            count++;
+        }
+    }
+
+    return count;
+});
+const localizedSelectedCount = computed<string>(() => numeralSystem.value.replaceWesternArabicDigitsToLocalizedDigits(selectedTransactionCount.value.toString()));
+const hasSelection = computed<boolean>(() => selectedTransactionCount.value > 0);
+const isAllCurrentPageSelected = computed<boolean>(() => {
+    if (!transactions.value.length) {
+        return false;
+    }
+
+    for (const transaction of transactions.value) {
+        if (!selectedTransactionMap.value[transaction.id]) {
+            return false;
+        }
+    }
+
+    return true;
+});
+const isBulkSelectionIndeterminate = computed<boolean>(() => hasSelection.value && !isAllCurrentPageSelected.value);
 
 const recentDateRangeIndex = computed<number>({
     get: () => getRecentDateRangeIndex(recentMonthDateRanges.value, query.value.dateType, query.value.minTime, query.value.maxTime, firstDayOfWeek.value, fiscalYearStart.value),
@@ -1120,6 +1275,7 @@ function getAmountFilterParameterCount(filterType: string): number {
 
 function updateUrlWhenChanged(changed: boolean): void {
     if (changed) {
+        resetBulkSelectionState({ resetMode: true });
         loading.value = true;
         currentPageTransactions.value = [];
         transactionsStore.clearTransactions();
@@ -1194,6 +1350,7 @@ function init(initProps: TransactionListProps): void {
 
 function reload(force: boolean, init: boolean): void {
     loading.value = true;
+    resetBulkSelectionState();
 
     const page = currentPage.value;
 
@@ -1250,6 +1407,278 @@ function reload(force: boolean, init: boolean): void {
             snackbar.value?.showError(error);
         }
     });
+}
+
+function toggleBulkMode(): void {
+    if (pageType.value !== TransactionListPageType.List.type) {
+        return;
+    }
+
+    if (isBulkMode.value) {
+        resetBulkSelectionState({ resetMode: true });
+    } else {
+        isBulkMode.value = true;
+        clearBulkSelection();
+    }
+}
+
+function clearBulkSelection(): void {
+    selectedTransactionMap.value = {};
+}
+
+function resetBulkSelectionState({ resetMode }: { resetMode?: boolean } = {}): void {
+    clearBulkSelection();
+    bulkActionLoading.value = false;
+    pendingBulkAction.value = null;
+    bulkTagDialogSubmitting.value = false;
+
+    if (resetMode) {
+        isBulkMode.value = false;
+        if (showBulkTagDialog.value) {
+            closeBulkTagDialog();
+        }
+    }
+}
+
+function isTransactionSelected(transactionId: string): boolean {
+    return !!selectedTransactionMap.value[transactionId];
+}
+
+function toggleTransactionSelection(transactionId: string): void {
+    if (!isBulkMode.value || bulkActionLoading.value) {
+        return;
+    }
+
+    const updatedSelections: Record<string, boolean> = { ...selectedTransactionMap.value };
+
+    if (updatedSelections[transactionId]) {
+        delete updatedSelections[transactionId];
+    } else {
+        updatedSelections[transactionId] = true;
+    }
+
+    selectedTransactionMap.value = updatedSelections;
+}
+
+function toggleSelectAllCurrentPage(value: boolean | null): void {
+    if (!isBulkMode.value || bulkActionLoading.value) {
+        return;
+    }
+
+    const updatedSelections: Record<string, boolean> = { ...selectedTransactionMap.value };
+
+    if (value) {
+        for (const transaction of transactions.value) {
+            updatedSelections[transaction.id] = true;
+        }
+    } else {
+        for (const transaction of transactions.value) {
+            if (updatedSelections[transaction.id]) {
+                delete updatedSelections[transaction.id];
+            }
+        }
+    }
+
+    selectedTransactionMap.value = updatedSelections;
+}
+
+function handleTransactionRowClick(transaction: Transaction): void {
+    if (isBulkMode.value) {
+        toggleTransactionSelection(transaction.id);
+    } else {
+        show(transaction);
+    }
+}
+
+function getSelectedTransactionIds(): string[] {
+    const ids: string[] = [];
+
+    for (const key of keys(selectedTransactionMap.value)) {
+        if (selectedTransactionMap.value[key]) {
+            ids.push(key);
+        }
+    }
+
+    return ids;
+}
+
+function ensureSelectionExists(): boolean {
+    if (!hasSelection.value) {
+        snackbar.value?.showError(tt('Please select at least one transaction'));
+        return false;
+    }
+
+    return true;
+}
+
+function confirmBulkDelete(): void {
+    if (!ensureSelectionExists() || bulkActionLoading.value) {
+        return;
+    }
+
+    const countText = localizedSelectedCount.value;
+
+    confirmDialog.value?.open(tt('format.misc.bulkDeleteConfirm', { count: countText })).then(() => {
+        executeBulkDelete();
+    });
+}
+
+function executeBulkDelete(): void {
+    startBulkAction('delete');
+
+    const ids = getSelectedTransactionIds();
+
+    transactionsStore.bulkDeleteTransactions({
+        ids: ids,
+        defaultCurrency: defaultCurrency.value
+    }).then(result => {
+        handleBulkOperationSuccess(result, 'format.misc.bulkDeleteSuccess');
+        removeSelectionByIds(result.successIds || []);
+    }).catch(handleBulkOperationError).finally(() => {
+        finishBulkAction();
+    });
+}
+
+function openBulkTagDialog(): void {
+    if (!ensureSelectionExists() || bulkActionLoading.value) {
+        return;
+    }
+
+    transactionTagsStore.loadAllTags({ force: false }).catch(error => {
+        if (!error?.processed) {
+            snackbar.value?.showError(error);
+        }
+    }).finally(() => {
+        bulkTagSelection.value = [];
+        showBulkTagDialog.value = true;
+    });
+}
+
+function confirmBulkAddTags(): void {
+    if (!ensureSelectionExists() || bulkActionLoading.value) {
+        return;
+    }
+
+    if (!bulkTagSelection.value.length) {
+        snackbar.value?.showError(tt('Please select at least one tag'));
+        return;
+    }
+
+    startBulkAction('tags');
+    bulkTagDialogSubmitting.value = true;
+
+    transactionsStore.bulkAddTagsToTransactions({
+        ids: getSelectedTransactionIds(),
+        tagIds: bulkTagSelection.value
+    }).then(result => {
+        handleBulkOperationSuccess(result, 'format.misc.bulkAddTagsSuccess');
+        removeSelectionByIds(result.successIds || []);
+        closeBulkTagDialog();
+    }).catch(handleBulkOperationError).finally(() => {
+        bulkTagDialogSubmitting.value = false;
+        finishBulkAction();
+    });
+}
+
+function closeBulkTagDialog(): void {
+    showBulkTagDialog.value = false;
+    bulkTagSelection.value = [];
+    bulkTagSearch.value = '';
+    bulkTagDialogSubmitting.value = false;
+}
+
+function startBulkAction(type: 'delete' | 'tags'): void {
+    pendingBulkAction.value = type;
+    bulkActionLoading.value = true;
+}
+
+function finishBulkAction(): void {
+    bulkActionLoading.value = false;
+    pendingBulkAction.value = null;
+}
+
+function handleBulkOperationSuccess(result: TransactionBatchOperationResponse | undefined, successKey: string): void {
+    const successCount = result?.successIds?.length ?? 0;
+    const failedCount = result?.failed?.length ?? 0;
+
+    if (successCount > 0 && failedCount === 0) {
+        snackbar.value?.showMessage(tt(successKey, { count: getLocalizedNumberText(successCount) }));
+        return;
+    }
+
+    if (successCount > 0 && failedCount > 0) {
+        snackbar.value?.showMessage(tt('format.misc.bulkOperationResult', {
+            success: getLocalizedNumberText(successCount),
+            failed: getLocalizedNumberText(failedCount)
+        }));
+        return;
+    }
+
+    if (failedCount > 0 && result?.failed && result.failed.length > 0) {
+        snackbar.value?.showError(result.failed[0]!.error);
+    }
+}
+
+function handleBulkOperationError(error: { error?: { errorMessage?: string }, processed?: boolean, message?: string } | undefined): void {
+    if (error?.error && error.error.errorMessage) {
+        snackbar.value?.showError(error.error.errorMessage);
+    } else if (!error?.processed) {
+        snackbar.value?.showError(error?.message || 'Operation failed');
+    }
+}
+
+function removeSelectionByIds(ids: string[]): void {
+    if (!ids || !ids.length) {
+        return;
+    }
+
+    const updatedSelections: Record<string, boolean> = { ...selectedTransactionMap.value };
+    let changed = false;
+
+    for (const id of ids) {
+        if (updatedSelections[id]) {
+            delete updatedSelections[id];
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        selectedTransactionMap.value = updatedSelections;
+    }
+}
+
+function pruneSelectionByTransactionIds(ids: string[]): void {
+    if (!ids.length) {
+        if (hasSelection.value) {
+            clearBulkSelection();
+        }
+
+        return;
+    }
+
+    const idMap: Record<string, boolean> = {};
+
+    for (const id of ids) {
+        idMap[id] = true;
+    }
+
+    const updatedSelections: Record<string, boolean> = { ...selectedTransactionMap.value };
+    let changed = false;
+
+    for (const key of keys(updatedSelections)) {
+        if (updatedSelections[key] && !idMap[key]) {
+            delete updatedSelections[key];
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        selectedTransactionMap.value = updatedSelections;
+    }
+}
+
+function getLocalizedNumberText(value: number): string {
+    return numeralSystem.value.replaceWesternArabicDigitsToLocalizedDigits(value.toString());
 }
 
 function changePageType(type: number): void {
@@ -1790,6 +2219,27 @@ watch(() => desktopPageStore.showAddTransactionDialogInTransactionList, (newValu
     }
 });
 
+watch(currentTransactionIds, (ids) => {
+    if (isBulkMode.value) {
+        pruneSelectionByTransactionIds(ids);
+    }
+});
+
+watch(isBulkMode, (enabled) => {
+    if (!enabled) {
+        clearBulkSelection();
+        if (showBulkTagDialog.value) {
+            closeBulkTagDialog();
+        }
+    }
+});
+
+watch(() => pageType.value, (value) => {
+    if (value !== TransactionListPageType.List.type && isBulkMode.value) {
+        resetBulkSelectionState({ resetMode: true });
+    }
+});
+
 init(props);
 </script>
 
@@ -1815,6 +2265,26 @@ init(props);
 
 .transaction-list-custom-datetime-range {
     line-height: 1rem;
+}
+
+.bulk-mode-toolbar {
+    border-radius: 12px;
+}
+
+.bulk-mode-toolbar .bulk-action-buttons > * {
+    margin-block-start: 0.25rem;
+}
+
+.transaction-table-column-select {
+    width: 50px;
+}
+
+.transaction-table-row-data.bulk-selected-row > td {
+    background-color: color-mix(in srgb, var(--v-theme-primary) 12%, transparent);
+}
+
+.bulk-select-checkbox .v-selection-control {
+    margin-inline-start: 0;
 }
 
 

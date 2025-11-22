@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	orderedmap "github.com/wk8/go-ordered-map/v2"
@@ -1303,6 +1304,256 @@ func (a *TransactionsApi) TransactionDeleteHandler(c *core.WebContext) (any, *er
 	return true, nil
 }
 
+// TransactionDeleteBatchHandler deletes a batch of transactions for current user
+func (a *TransactionsApi) TransactionDeleteBatchHandler(c *core.WebContext) (any, *errs.Error) {
+	var transactionDeleteBatchReq models.TransactionDeleteBatchRequest
+	err := c.ShouldBindJSON(&transactionDeleteBatchReq)
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionDeleteBatchHandler] parse request failed, because %s", err.Error())
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+
+	if len(transactionDeleteBatchReq.Ids) < 1 {
+		return nil, errs.ErrIncompleteOrIncorrectSubmission
+	}
+
+	transactionIds, err := utils.StringArrayToInt64Array(transactionDeleteBatchReq.Ids)
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionDeleteBatchHandler] parse transaction ids failed, because %s", err.Error())
+		return nil, errs.ErrTransactionIdInvalid
+	}
+
+	transactionIds = utils.ToUniqueInt64Slice(transactionIds)
+
+	if len(transactionIds) < 1 {
+		return nil, errs.ErrTransactionIdInvalid
+	}
+
+	utcOffset, err := c.GetClientTimezoneOffset()
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionDeleteBatchHandler] cannot get client timezone offset, because %s", err.Error())
+		return nil, errs.ErrClientTimezoneOffsetInvalid
+	}
+
+	uid := c.GetCurrentUid()
+	user, err := a.users.GetUserById(c, uid)
+
+	if err != nil {
+		if !errs.IsCustomError(err) {
+			log.Errorf(c, "[transactions.TransactionDeleteBatchHandler] failed to get user, because %s", err.Error())
+		}
+
+		return nil, errs.ErrUserNotFound
+	}
+
+	resp := &models.TransactionBatchOperationResponse{
+		SuccessIds: make([]string, 0, len(transactionIds)),
+	}
+
+	failedItems := make([]*models.TransactionBatchOperationFailedItem, 0)
+
+	for _, transactionId := range transactionIds {
+		transaction, err := a.transactions.GetTransactionByTransactionId(c, uid, transactionId)
+
+		if err != nil {
+			log.Warnf(c, "[transactions.TransactionDeleteBatchHandler] failed to get transaction \"id:%d\" for user \"uid:%d\", because %s", transactionId, uid, err.Error())
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.Or(err, errs.ErrOperationFailed)))
+			continue
+		}
+
+		if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN {
+			log.Warnf(c, "[transactions.TransactionDeleteBatchHandler] cannot delete transaction \"id:%d\" for user \"uid:%d\", because transaction type is transfer in", transactionId, uid)
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.ErrTransactionTypeInvalid))
+			continue
+		}
+
+		transactionEditable := user.CanEditTransactionByTransactionTime(transaction.TransactionTime, utcOffset)
+
+		if !transactionEditable {
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.ErrCannotDeleteTransactionWithThisTransactionTime))
+			continue
+		}
+
+		err = a.transactions.DeleteTransaction(c, uid, transactionId)
+
+		if err != nil {
+			log.Errorf(c, "[transactions.TransactionDeleteBatchHandler] failed to delete transaction \"id:%d\" for user \"uid:%d\", because %s", transactionId, uid, err.Error())
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.Or(err, errs.ErrOperationFailed)))
+			continue
+		}
+
+		resp.SuccessIds = append(resp.SuccessIds, strconv.FormatInt(transactionId, 10))
+	}
+
+	if len(failedItems) > 0 {
+		resp.Failed = failedItems
+	}
+
+	log.Infof(c, "[transactions.TransactionDeleteBatchHandler] user \"uid:%d\" has deleted %d transactions successfully (%d failed)", uid, len(resp.SuccessIds), len(failedItems))
+
+	return resp, nil
+}
+
+// TransactionAddTagsBatchHandler adds tags to a batch of transactions for current user
+func (a *TransactionsApi) TransactionAddTagsBatchHandler(c *core.WebContext) (any, *errs.Error) {
+	var transactionTagAddBatchReq models.TransactionTagAddBatchRequest
+	err := c.ShouldBindJSON(&transactionTagAddBatchReq)
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionAddTagsBatchHandler] parse request failed, because %s", err.Error())
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+
+	if len(transactionTagAddBatchReq.Ids) < 1 || len(transactionTagAddBatchReq.TagIds) < 1 {
+		return nil, errs.ErrIncompleteOrIncorrectSubmission
+	}
+
+	transactionIds, err := utils.StringArrayToInt64Array(transactionTagAddBatchReq.Ids)
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionAddTagsBatchHandler] parse transaction ids failed, because %s", err.Error())
+		return nil, errs.ErrTransactionIdInvalid
+	}
+
+	transactionIds = utils.ToUniqueInt64Slice(transactionIds)
+
+	if len(transactionIds) < 1 {
+		return nil, errs.ErrTransactionIdInvalid
+	}
+
+	tagIds, err := utils.StringArrayToInt64Array(transactionTagAddBatchReq.TagIds)
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionAddTagsBatchHandler] parse tag ids failed, because %s", err.Error())
+		return nil, errs.ErrTransactionTagIdInvalid
+	}
+
+	tagIds = utils.ToUniqueInt64Slice(tagIds)
+
+	if len(tagIds) < 1 {
+		return nil, errs.ErrTransactionTagIdInvalid
+	}
+
+	uid := c.GetCurrentUid()
+
+	tagMap, err := a.transactionTags.GetTagsByTagIds(c, uid, tagIds)
+
+	if err != nil {
+		log.Errorf(c, "[transactions.TransactionAddTagsBatchHandler] failed to get transaction tags for user \"uid:%d\", because %s", uid, err.Error())
+		return nil, errs.Or(err, errs.ErrOperationFailed)
+	}
+
+	if len(tagMap) != len(tagIds) {
+		return nil, errs.ErrTransactionTagNotFound
+	}
+
+	for _, tag := range tagMap {
+		if tag == nil {
+			return nil, errs.ErrTransactionTagNotFound
+		}
+
+		if tag.Hidden {
+			return nil, errs.ErrCannotUseHiddenTransactionTag
+		}
+	}
+
+	utcOffset, err := c.GetClientTimezoneOffset()
+
+	if err != nil {
+		log.Warnf(c, "[transactions.TransactionAddTagsBatchHandler] cannot get client timezone offset, because %s", err.Error())
+		return nil, errs.ErrClientTimezoneOffsetInvalid
+	}
+	user, err := a.users.GetUserById(c, uid)
+
+	if err != nil {
+		if !errs.IsCustomError(err) {
+			log.Errorf(c, "[transactions.TransactionAddTagsBatchHandler] failed to get user, because %s", err.Error())
+		}
+
+		return nil, errs.ErrUserNotFound
+	}
+
+	allTransactionTagIds, err := a.transactionTags.GetAllTagIdsOfTransactions(c, uid, transactionIds)
+
+	if err != nil {
+		log.Errorf(c, "[transactions.TransactionAddTagsBatchHandler] failed to get transactions tag ids for user \"uid:%d\", because %s", uid, err.Error())
+		return nil, errs.Or(err, errs.ErrOperationFailed)
+	}
+
+	resp := &models.TransactionBatchOperationResponse{
+		SuccessIds: make([]string, 0, len(transactionIds)),
+	}
+
+	failedItems := make([]*models.TransactionBatchOperationFailedItem, 0)
+
+	for _, transactionId := range transactionIds {
+		transaction, err := a.transactions.GetTransactionByTransactionId(c, uid, transactionId)
+
+		if err != nil {
+			log.Warnf(c, "[transactions.TransactionAddTagsBatchHandler] failed to get transaction \"id:%d\" for user \"uid:%d\", because %s", transactionId, uid, err.Error())
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.Or(err, errs.ErrOperationFailed)))
+			continue
+		}
+
+		if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN {
+			log.Warnf(c, "[transactions.TransactionAddTagsBatchHandler] cannot add tags to transaction \"id:%d\" for user \"uid:%d\", because transaction type is transfer in", transactionId, uid)
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.ErrTransactionTypeInvalid))
+			continue
+		}
+
+		transactionEditable := user.CanEditTransactionByTransactionTime(transaction.TransactionTime, utcOffset)
+
+		if !transactionEditable {
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.ErrCannotModifyTransactionWithThisTransactionTime))
+			continue
+		}
+
+		currentTagIds := allTransactionTagIds[transaction.TransactionId]
+		currentTagCount := 0
+
+		if currentTagIds != nil {
+			currentTagCount = len(currentTagIds)
+		} else {
+			currentTagIds = make([]int64, 0)
+		}
+
+		pendingTagIds := getPendingTransactionTagIds(currentTagIds, tagIds)
+
+		if len(pendingTagIds) == 0 {
+			resp.SuccessIds = append(resp.SuccessIds, strconv.FormatInt(transactionId, 10))
+			continue
+		}
+
+		if currentTagCount+len(pendingTagIds) > models.MaximumTagsCountOfTransaction {
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.ErrTransactionHasTooManyTags))
+			continue
+		}
+
+		newTransaction := cloneTransactionForBulkTag(transaction, uid)
+
+		err = a.transactions.ModifyTransaction(c, newTransaction, currentTagCount, pendingTagIds, nil, nil, nil)
+
+		if err != nil {
+			log.Errorf(c, "[transactions.TransactionAddTagsBatchHandler] failed to add tags to transaction \"id:%d\" for user \"uid:%d\", because %s", transactionId, uid, err.Error())
+			failedItems = append(failedItems, newTransactionBatchFailedItem(transactionId, errs.Or(err, errs.ErrOperationFailed)))
+			continue
+		}
+
+		resp.SuccessIds = append(resp.SuccessIds, strconv.FormatInt(transactionId, 10))
+	}
+
+	if len(failedItems) > 0 {
+		resp.Failed = failedItems
+	}
+
+	log.Infof(c, "[transactions.TransactionAddTagsBatchHandler] user \"uid:%d\" has added tags to %d transactions successfully (%d failed)", uid, len(resp.SuccessIds), len(failedItems))
+
+	return resp, nil
+}
+
 // TransactionParseImportDsvFileDataHandler returns the parsed file data by request parameters for current user
 func (a *TransactionsApi) TransactionParseImportDsvFileDataHandler(c *core.WebContext) (any, *errs.Error) {
 	uid := c.GetCurrentUid()
@@ -1968,4 +2219,56 @@ func (a *TransactionsApi) createNewTransactionModel(uid int64, transactionCreate
 	}
 
 	return transaction
+}
+
+func newTransactionBatchFailedItem(id int64, err error) *models.TransactionBatchOperationFailedItem {
+	message := "operation failed"
+
+	if err != nil {
+		message = err.Error()
+	}
+
+	return &models.TransactionBatchOperationFailedItem{
+		Id:    strconv.FormatInt(id, 10),
+		Error: message,
+	}
+}
+
+func cloneTransactionForBulkTag(transaction *models.Transaction, uid int64) *models.Transaction {
+	return &models.Transaction{
+		TransactionId:        transaction.TransactionId,
+		Uid:                  uid,
+		CategoryId:           transaction.CategoryId,
+		AccountId:            transaction.AccountId,
+		TransactionTime:      transaction.TransactionTime,
+		TimezoneUtcOffset:    transaction.TimezoneUtcOffset,
+		Amount:               transaction.Amount,
+		HideAmount:           transaction.HideAmount,
+		Comment:              transaction.Comment,
+		RelatedAccountId:     transaction.RelatedAccountId,
+		RelatedAccountAmount: transaction.RelatedAccountAmount,
+		GeoLongitude:         transaction.GeoLongitude,
+		GeoLatitude:          transaction.GeoLatitude,
+	}
+}
+
+func getPendingTransactionTagIds(current []int64, target []int64) []int64 {
+	if len(target) < 1 {
+		return []int64{}
+	}
+
+	pending := make([]int64, 0, len(target))
+	currentTagMap := make(map[int64]struct{}, len(current))
+
+	for _, id := range current {
+		currentTagMap[id] = struct{}{}
+	}
+
+	for _, id := range target {
+		if _, exists := currentTagMap[id]; !exists {
+			pending = append(pending, id)
+		}
+	}
+
+	return pending
 }

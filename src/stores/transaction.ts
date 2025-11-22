@@ -20,6 +20,9 @@ import {
     type TransactionInfoResponse,
     type TransactionPageWrapper,
     type TransactionReconciliationStatementResponse,
+    type TransactionDeleteBatchRequest,
+    type TransactionTagAddBatchRequest,
+    type TransactionBatchOperationResponse,
     Transaction,
     EMPTY_TRANSACTION_RESULT
 } from '@/models/transaction.ts';
@@ -305,6 +308,65 @@ export const useTransactionsStore = defineStore('transactions', () => {
                 transactions.value.splice(monthIndex, 1);
             } else {
                 calculateMonthTotalAmount(transactionMonthList, defaultCurrency, transactionsFilter.value.accountIds, monthIndex >= transactions.value.length - 1 && transactionsNextTimeId.value > 0);
+            }
+        }
+    }
+
+    function removeTransactionsByIds(transactionIds: string[], defaultCurrency: string): void {
+        for (const transactionId of transactionIds) {
+            const transaction = findTransactionInListById(transactionId);
+
+            if (transaction) {
+                removeTransactionFromTransactionList({
+                    currentTransaction: transaction,
+                    defaultCurrency: defaultCurrency
+                });
+            }
+        }
+    }
+
+    function findTransactionInListById(transactionId: string): Transaction | null {
+        for (const transactionMonthList of transactions.value) {
+            for (const transaction of transactionMonthList.items) {
+                if (transaction.id === transactionId) {
+                    return transaction;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    function appendTagsToTransactions(transactionIds: string[], tagIds: string[]): void {
+        if (!tagIds || !tagIds.length) {
+            return;
+        }
+
+        for (const transactionId of transactionIds) {
+            const transaction = findTransactionInListById(transactionId);
+
+            if (!transaction) {
+                continue;
+            }
+
+            const tagSet: Record<string, boolean> = {};
+
+            for (const existingTagId of transaction.tagIds) {
+                tagSet[existingTagId] = true;
+            }
+
+            let changed = false;
+
+            for (const tagId of tagIds) {
+                if (!tagSet[tagId]) {
+                    transaction.tagIds.push(tagId);
+                    tagSet[tagId] = true;
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                transaction.tagIds = transaction.tagIds.slice();
             }
         }
     }
@@ -1205,6 +1267,93 @@ export const useTransactionsStore = defineStore('transactions', () => {
         });
     }
 
+    function bulkDeleteTransactions({ ids, defaultCurrency }: { ids: string[], defaultCurrency: string }): Promise<TransactionBatchOperationResponse> {
+        const req: TransactionDeleteBatchRequest = {
+            ids: ids
+        };
+
+        return new Promise((resolve, reject) => {
+            services.deleteTransactionsBatch(req).then(response => {
+                const data = response.data;
+
+                if (!data || !data.success || !data.result) {
+                    reject({ message: 'Unable to delete these transactions' });
+                    return;
+                }
+
+                const result = data.result;
+
+                if (result.successIds && result.successIds.length) {
+                    removeTransactionsByIds(result.successIds, defaultCurrency);
+
+                    if (!transactionReconciliationStatementStateInvalid.value) {
+                        updateTransactionReconciliationStatementInvalidState(true);
+                    }
+
+                    if (!accountsStore.accountListStateInvalid) {
+                        accountsStore.updateAccountListInvalidState(true);
+                    }
+
+                    if (!overviewStore.transactionOverviewStateInvalid) {
+                        overviewStore.updateTransactionOverviewInvalidState(true);
+                    }
+
+                    if (!statisticsStore.transactionStatisticsStateInvalid) {
+                        statisticsStore.updateTransactionStatisticsInvalidState(true);
+                    }
+                }
+
+                resolve(result);
+            }).catch(error => {
+                logger.error('failed to delete transactions in batch', error);
+
+                if (error.response && error.response.data && error.response.data.errorMessage) {
+                    reject({ error: error.response.data });
+                } else if (!error.processed) {
+                    reject({ message: 'Unable to delete these transactions' });
+                } else {
+                    reject(error);
+                }
+            });
+        });
+    }
+
+    function bulkAddTagsToTransactions({ ids, tagIds }: { ids: string[], tagIds: string[] }): Promise<TransactionBatchOperationResponse> {
+        const req: TransactionTagAddBatchRequest = {
+            ids: ids,
+            tagIds: tagIds
+        };
+
+        return new Promise((resolve, reject) => {
+            services.addTransactionTagsBatch(req).then(response => {
+                const data = response.data;
+
+                if (!data || !data.success || !data.result) {
+                    reject({ message: 'Unable to add tags to these transactions' });
+                    return;
+                }
+
+                const result = data.result;
+
+                if (result.successIds && result.successIds.length) {
+                    appendTagsToTransactions(result.successIds, tagIds);
+                }
+
+                resolve(result);
+            }).catch(error => {
+                logger.error('failed to add tags to transactions in batch', error);
+
+                if (error.response && error.response.data && error.response.data.errorMessage) {
+                    reject({ error: error.response.data });
+                } else if (!error.processed) {
+                    reject({ message: 'Unable to add tags to these transactions' });
+                } else {
+                    reject(error);
+                }
+            });
+        });
+    }
+
     function recognizeReceiptImage({ imageFile, cancelableUuid }: { imageFile: File, cancelableUuid?: string }): Promise<RecognizedReceiptImageResponse> {
         return new Promise((resolve, reject) => {
             services.recognizeReceiptImage({ imageFile, cancelableUuid }).then(response => {
@@ -1452,6 +1601,8 @@ export const useTransactionsStore = defineStore('transactions', () => {
         saveTransaction,
         moveAllTransactionsBetweenAccounts,
         deleteTransaction,
+        bulkDeleteTransactions,
+        bulkAddTagsToTransactions,
         recognizeReceiptImage,
         cancelRecognizeReceiptImage,
         parseImportDsvFile,

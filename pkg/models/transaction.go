@@ -316,6 +316,29 @@ type TransactionDeleteRequest struct {
 	Id int64 `json:"id,string" binding:"required,min=1"`
 }
 
+// TransactionDeleteBatchRequest represents all parameters of transaction batch deleting request
+type TransactionDeleteBatchRequest struct {
+	Ids []string `json:"ids" binding:"required,min=1"`
+}
+
+// TransactionTagAddBatchRequest represents all parameters of transaction batch tag adding request
+type TransactionTagAddBatchRequest struct {
+	Ids    []string `json:"ids" binding:"required,min=1"`
+	TagIds []string `json:"tagIds" binding:"required,min=1"`
+}
+
+// TransactionBatchOperationFailedItem represents a failed result in transaction batch operation
+type TransactionBatchOperationFailedItem struct {
+	Id    string `json:"id"`
+	Error string `json:"error"`
+}
+
+// TransactionBatchOperationResponse represents transaction batch operation response
+type TransactionBatchOperationResponse struct {
+	SuccessIds []string                               `json:"successIds"`
+	Failed     []*TransactionBatchOperationFailedItem `json:"failed,omitempty"`
+}
+
 // YearMonthRangeRequest represents all parameters of a request with year and month range
 type YearMonthRangeRequest struct {
 	StartYearMonth string `form:"start_year_month"`

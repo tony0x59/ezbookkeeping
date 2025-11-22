@@ -63,6 +63,9 @@ import type {
     TransactionModifyRequest,
     TransactionMoveBetweenAccountsRequest,
     TransactionDeleteRequest,
+    TransactionDeleteBatchRequest,
+    TransactionTagAddBatchRequest,
+    TransactionBatchOperationResponse,
     TransactionImportRequest,
     TransactionListByMaxTimeRequest,
     TransactionListInMonthByPageRequest,
@@ -583,6 +586,12 @@ export default {
     },
     deleteTransaction: (req: TransactionDeleteRequest): ApiResponsePromise<boolean> => {
         return axios.post<ApiResponse<boolean>>('v1/transactions/delete.json', req);
+    },
+    deleteTransactionsBatch: (req: TransactionDeleteBatchRequest): ApiResponsePromise<TransactionBatchOperationResponse> => {
+        return axios.post<ApiResponse<TransactionBatchOperationResponse>>('v1/transactions/delete_batch.json', req);
+    },
+    addTransactionTagsBatch: (req: TransactionTagAddBatchRequest): ApiResponsePromise<TransactionBatchOperationResponse> => {
+        return axios.post<ApiResponse<TransactionBatchOperationResponse>>('v1/transactions/tags/add_batch.json', req);
     },
     parseImportDsvFile: ({ fileType, fileEncoding, importFile }: { fileType: string, fileEncoding?: string, importFile: File }): ApiResponsePromise<string[][]> => {
         return axios.postForm<ApiResponse<string[][]>>('v1/transactions/parse_dsv_file.json', {
