@@ -833,6 +833,7 @@ import logger from '@/lib/logger.ts';
 import {
     mdiMagnify,
     mdiCheck,
+    mdiCheckboxMultipleOutline,
     mdiClose,
     mdiViewGridOutline,
     mdiBorderNoneVariant,
@@ -843,7 +844,6 @@ import {
     mdiPencilBoxOutline,
     mdiArrowLeft,
     mdiArrowRight,
-    mdiClose,
     mdiPound,
     mdiMagicStaff,
     mdiTextBoxOutline
